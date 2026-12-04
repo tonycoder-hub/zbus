@@ -81,17 +81,17 @@ impl Unix {
         let dir = opts.get("dir");
         let tmpdir = opts.get("tmpdir");
         let path = match (path, abs, dir, tmpdir) {
-            (Some(p), None, None, None) => UnixSocket::File(PathBuf::from(p)),
+            (Some(p), None, None, None) => UnixSocket::File(path_from_value(p)?),
             #[cfg(target_os = "linux")]
-            (None, Some(p), None, None) => UnixSocket::Abstract(OsString::from(p)),
+            (None, Some(p), None, None) => UnixSocket::Abstract(name_from_value(p)?),
             #[cfg(not(target_os = "linux"))]
             (None, Some(_), None, None) => {
                 return Err(crate::Error::Address(
                     "abstract sockets currently Linux-only".to_owned(),
                 ));
             }
-            (None, None, Some(p), None) => UnixSocket::Dir(PathBuf::from(p)),
-            (None, None, None, Some(p)) => UnixSocket::TmpDir(PathBuf::from(p)),
+            (None, None, Some(p), None) => UnixSocket::Dir(path_from_value(p)?),
+            (None, None, None, Some(p)) => UnixSocket::TmpDir(path_from_value(p)?),
             _ => {
                 return Err(crate::Error::Address("unix: address is invalid".to_owned()));
             }
@@ -99,6 +99,35 @@ impl Unix {
 
         Ok(Self::new(path))
     }
+}
+
+/// `value` with its percent-escapes decoded, as a path.
+///
+/// On Unix the bytes need not be UTF-8, as for a nonce file path. Elsewhere a path is a string.
+fn path_from_value(value: &str) -> crate::Result<PathBuf> {
+    let bytes = super::decode_value(value)?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+
+        Ok(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
+    }
+
+    #[cfg(not(unix))]
+    {
+        String::from_utf8(bytes)
+            .map(PathBuf::from)
+            .map_err(|_| crate::Error::Address("unix path is invalid UTF-8".to_owned()))
+    }
+}
+
+/// `value` with its percent-escapes decoded, as an abstract socket name.
+#[cfg(target_os = "linux")]
+fn name_from_value(value: &str) -> crate::Result<OsString> {
+    use std::os::unix::ffi::OsStringExt;
+
+    super::decode_value(value).map(OsString::from_vec)
 }
 
 /// The path that names the abstract socket `name`.

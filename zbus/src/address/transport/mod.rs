@@ -202,7 +202,7 @@ pub(crate) fn decode_percents(value: &str) -> Result<Vec<u8>> {
     let mut decoded = Vec::new();
 
     while let Some(c) = iter.next() {
-        if matches!(c, '-' | '0'..='9' | 'A'..='Z' | 'a'..='z' | '_' | '/' | '.' | '\\' | '*') {
+        if c.is_ascii() && optionally_escaped(c as u8) {
             decoded.push(c as u8)
         } else if c == '%' {
             decoded.push(
@@ -220,6 +220,49 @@ pub(crate) fn decode_percents(value: &str) -> Result<Vec<u8>> {
     }
 
     Ok(decoded)
+}
+
+/// The bytes of an address value, with percent-escapes decoded.
+///
+/// [`decode_percents`] refuses a byte outside the optionally-escaped set when it is written
+/// unescaped, as the specification does, and `noncefile` and an autolaunch `scope` go through it.
+/// The other values have always accepted such a byte, such as the `:` of `tcp:host=::1` or a space
+/// in a path, so one written unescaped is escaped here and then decoded, which puts the same byte
+/// back. A value that is already escaped is handed to [`decode_percents`] unchanged, so it is not
+/// escaped twice. Display still escapes those bytes, and parsing that display gives the same value.
+pub(crate) fn decode_value(value: &str) -> Result<Vec<u8>> {
+    let mut prepared = String::with_capacity(value.len().saturating_mul(3));
+
+    for &byte in value.as_bytes() {
+        if byte == b'%' || optionally_escaped(byte) {
+            prepared.push(byte as char);
+        } else {
+            prepared.push('%');
+            prepared.push(hex_digit(byte >> 4));
+            prepared.push(hex_digit(byte & 0x0f));
+        }
+    }
+
+    decode_percents(&prepared)
+}
+
+/// A byte the specification allows to be written unescaped: `[-0-9A-Za-z_/.\*]`.
+fn optionally_escaped(byte: u8) -> bool {
+    matches!(
+        byte,
+        b'-' | b'0'..=b'9'
+            | b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'_'
+            | b'/'
+            | b'.'
+            | b'\\'
+            | b'*'
+    )
+}
+
+fn hex_digit(nibble: u8) -> char {
+    b"0123456789abcdef"[usize::from(nibble)] as char
 }
 
 pub(super) fn encode_percents(f: &mut Formatter<'_>, mut value: &[u8]) -> std::fmt::Result {
@@ -242,9 +285,7 @@ pub(super) fn encode_percents(f: &mut Formatter<'_>, mut value: &[u8]) -> std::f
 %f0%f1%f2%f3%f4%f5%f6%f7%f8%f9%fa%fb%fc%fd%fe%ff";
 
     loop {
-        let pos = value.iter().position(
-            |c| !matches!(c, b'-' | b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' | b'_' | b'/' | b'.' | b'\\' | b'*'),
-        );
+        let pos = value.iter().position(|c| !optionally_escaped(*c));
 
         if let Some(pos) = pos {
             // SAFETY: The above `position()` call made sure that only ASCII chars are in the string

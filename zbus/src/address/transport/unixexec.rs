@@ -39,12 +39,16 @@ impl Unixexec {
             ));
         };
 
-        let arg0 = opts.get("argv0").map(OsString::from);
+        let path = os_from_value(path)?;
+        let arg0 = opts
+            .get("argv0")
+            .map(|arg| os_from_value(arg))
+            .transpose()?;
 
         let mut args: Vec<OsString> = Vec::new();
         let mut arg_index = 1;
         while let Some(arg) = opts.get(format!("argv{arg_index}").as_str()) {
-            args.push(OsString::from(arg));
+            args.push(os_from_value(arg)?);
             arg_index += 1;
         }
 
@@ -96,6 +100,15 @@ impl Unixexec {
 
         command
     }
+}
+
+/// `value` with its percent-escapes decoded.
+///
+/// The bytes need not be UTF-8, as for a nonce file path.
+fn os_from_value(value: &str) -> crate::Result<OsString> {
+    use std::os::unix::ffi::OsStringExt;
+
+    super::decode_value(value).map(OsString::from_vec)
 }
 
 impl Display for Unixexec {
